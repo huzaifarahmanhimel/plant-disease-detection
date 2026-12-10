@@ -14,6 +14,7 @@ import gradio as gr
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 from src.i18n import t  # noqa: E402
+from src.chatbot import PlantDoctorChat  # noqa: E402
 from src.predict import Predictor  # noqa: E402
 
 CSS = """
@@ -28,6 +29,7 @@ CSS = """
 .status-sick {background: #fff3cd; color: #7a4b00; border: 1px solid #ffda6a;}
 .status-warn {background: #fde2e1; color: #8a1c1c; border: 1px solid #f5a3a0;}
 .status-idle {background: #f1f5f2; color: #52665a; border: 1px dashed #b7c9bd;}
+.engine-note {font-size: 0.88rem; color: #52665a;}
 #disclaimer {font-size: 0.92rem; color: #52665a; border-top: 1px solid #e3ebe5; padding-top: 10px; line-height: 1.6;}
 """
 
@@ -36,6 +38,7 @@ THEME = gr.themes.Soft(primary_hue="green", secondary_hue="emerald", neutral_hue
 
 LANG = config.LANGUAGE
 predictor: Predictor | None = None
+chatbot: PlantDoctorChat | None = None
 load_error: str | None = None
 
 
@@ -48,7 +51,13 @@ def idle() -> str:
 
 
 def empty_outputs(status: str):
-    return (status, "", "", "", "", None, "", "", "", "", None, None, None)
+    return (status, "", "", "", "", None, "", "", "", "", None, None, None, None)
+
+
+def chat_state(r: dict) -> dict:
+    """The parts of a prediction the chatbot needs (no images)."""
+    keys = ("status", "message", "plant", "condition", "plant_en", "condition_en", "is_healthy", "confidence")
+    return {k: r.get(k) for k in keys}
 
 
 def detect(upload_img, camera_img):
@@ -63,7 +72,7 @@ def detect(upload_img, camera_img):
 
     if r["status"] in ("bad_quality", "unknown"):
         na = t("not_identified", LANG)
-        return (status_html("warn", r["message"]), na, na, "", "", top, "", "", "", "", None, None, None)
+        return (status_html("warn", r["message"]), na, na, "", "", top, "", "", "", "", None, None, None, chat_state(r))
 
     conf = r["confidence_text"]
     if r["status"] == "uncertain":
@@ -75,7 +84,16 @@ def detect(upload_img, camera_img):
         info = [r["info"][k] for k in ("symptoms", "causes", "treatment", "prevention")]
 
     original, heat, overlay = r["gradcam"]
-    return (status, r["plant"], r["condition"], conf, r["health"], top, *info, original, heat, overlay)
+    return (status, r["plant"], r["condition"], conf, r["health"], top, *info, original, heat, overlay, chat_state(r))
+
+
+def chat_respond(message: str, history: list, diagnosis: dict | None):
+    history = list(history or [])
+    if not (message or "").strip():
+        return "", history
+    answer = chatbot.reply(message, history, diagnosis) if chatbot else t("chat_no_match", LANG)
+    history += [{"role": "user", "content": message}, {"role": "assistant", "content": answer}]
+    return "", history
 
 
 def build_ui() -> gr.Blocks:
@@ -122,19 +140,52 @@ def build_ui() -> gr.Blocks:
             cam_heat = gr.Image(label=t("cam_heatmap", LANG), interactive=False, height=260)
             cam_overlay = gr.Image(label=t("cam_overlay", LANG), interactive=False, height=260)
 
+        diagnosis = gr.State(None)
+        with gr.Group():
+            gr.Markdown(t("chat_intro", LANG))
+            engine = "chat_engine_claude" if chatbot and chatbot.engine == "claude" else "chat_engine_offline"
+            gr.Markdown(t(engine, LANG), elem_classes="engine-note")
+            chat_box = gr.Chatbot(label=t("tab_chat", LANG), height=380)
+            with gr.Row():
+                chat_in = gr.Textbox(placeholder=t("chat_placeholder", LANG), show_label=False, scale=8, lines=1)
+                chat_send = gr.Button(t("chat_send", LANG), variant="primary", scale=1)
+                chat_clear = gr.Button(t("chat_clear", LANG), variant="secondary", scale=1)
+            gr.Examples([[q] for q in t("chat_examples", LANG).split("|")], inputs=[chat_in])
+
         plants = ", ".join(predictor.plants) if predictor else "-"
         gr.Markdown(f"{t('supported', LANG)} {plants}")
         gr.Markdown(f"⚠️ {t('disclaimer', LANG)}", elem_id="disclaimer")
 
         outputs = [status, plant, condition, confidence, health, top_k,
-                   symptoms, causes, treatment, prevention, cam_orig, cam_heat, cam_overlay]
+                   symptoms, causes, treatment, prevention, cam_orig, cam_heat, cam_overlay, diagnosis]
         detect_btn.click(detect, inputs=[upload, camera], outputs=outputs)
         clear_btn.click(lambda: (None, None, *empty_outputs(idle())), outputs=[upload, camera, *outputs])
+        chat_send.click(chat_respond, inputs=[chat_in, chat_box, diagnosis], outputs=[chat_in, chat_box])
+        chat_in.submit(chat_respond, inputs=[chat_in, chat_box, diagnosis], outputs=[chat_in, chat_box])
+        chat_clear.click(lambda: ("", []), outputs=[chat_in, chat_box])
     return demo
 
 
+def ensure_model(path: Path) -> None:
+    """Download the trained model if it isn't on disk yet (MODEL_URL env var or config.MODEL_URL)."""
+    url = os.environ.get("MODEL_URL", config.MODEL_URL)
+    if path.exists() or not url:
+        return
+    import urllib.request
+    print(f"Downloading model from {url} ...")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".part")
+    try:
+        urllib.request.urlretrieve(url, tmp)
+        tmp.replace(path)
+        print(f"Model saved to {path} ({path.stat().st_size / 1e6:.1f} MB)")
+    except Exception as e:
+        tmp.unlink(missing_ok=True)
+        print(f"WARNING: could not download the model ({e}).")
+
+
 def main():
-    global predictor, load_error, LANG
+    global predictor, chatbot, load_error, LANG
     ap = argparse.ArgumentParser()
     ap.add_argument("--checkpoint", type=Path, default=config.CHECKPOINT_PATH)
     ap.add_argument("--lang", choices=["bn", "en"], default=config.LANGUAGE, help="bn = Bangla, en = English")
@@ -143,12 +194,15 @@ def main():
     ap.add_argument("--share", action="store_true", help="public gradio.live link")
     args = ap.parse_args()
     LANG = args.lang
+    ensure_model(args.checkpoint)
     try:
         predictor = Predictor(args.checkpoint, lang=LANG)
     except Exception as e:  # app still opens and explains the problem
         load_error = str(e)
         print(f"WARNING: {e}")
 
+    chatbot = PlantDoctorChat(lang=LANG)
+    print(f"Chatbot engine: {chatbot.engine}")
     demo = build_ui()
     launch_kw = {"theme": THEME, "css": CSS} if int(gr.__version__.split(".")[0]) >= 6 else {}
     demo.launch(server_name=args.host, server_port=args.port, share=args.share, **launch_kw)
