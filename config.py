@@ -9,6 +9,10 @@ MODELS_DIR = ROOT_DIR / "models"
 REPORTS_DIR = ROOT_DIR / "reports"
 DISEASE_INFO_PATH = ROOT_DIR / "data" / "disease_information.json"
 CHECKPOINT_PATH = MODELS_DIR / "best_model.pt"
+# If models/best_model.pt is missing at app start-up (e.g. on Hugging Face Spaces), it is
+# downloaded from here. Upload best_model.pt to a GitHub release to use the default.
+# Override with the MODEL_URL environment variable; set it to "" to turn this off.
+MODEL_URL = "https://github.com/huzaifarahmanhimel/plant-disease-detection/releases/latest/download/best_model.pt"
 
 # ---------------------------------------------------------------- dataset
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
@@ -55,3 +59,10 @@ NORMALIZE_STD = [0.229, 0.224, 0.225]
 # "bn" = Bangla (default), "en" = English. Interface text lives in src/i18n.py,
 # disease text in data/disease_information.json. Override with --lang on app.py / predict.py.
 LANGUAGE = "bn"
+
+# ---------------------------------------------------------------- chatbot
+# "Ask the plant doctor" tab. Uses Claude when the ANTHROPIC_API_KEY environment
+# variable is set, otherwise an offline bot that answers from disease_information.json.
+CHATBOT_MODEL = "claude-haiku-5-5"   # override with the CHATBOT_MODEL environment variable
+CHATBOT_MAX_TOKENS = 700
+CHATBOT_HISTORY_TURNS = 10           # past messages sent with each question

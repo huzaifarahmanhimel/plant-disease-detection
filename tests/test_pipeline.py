@@ -130,3 +130,43 @@ def test_end_to_end(tmp_path, monkeypatch):
             next((raw / "Tomato___healthy").glob("*.jpg")))["plant"] == "টমেটো"
     if "gradcam" in r:
         assert all(a.shape[2] == 3 for a in r["gradcam"])
+
+
+def test_chatbot_offline_answers():
+    from src.chatbot import PlantDoctorChat
+    bn = PlantDoctorChat(lang="bn", api_key="")
+    assert bn.engine == "offline"
+    ans = bn.reply("আলুর নাবি ধসা কীভাবে প্রতিরোধ করব?")
+    assert "আলু" in ans and "প্রতিরোধ" in ans
+    diag = {"status": "ok", "plant_en": "Tomato", "condition_en": "Late blight", "is_healthy": False,
+            "confidence": 0.9, "plant": "টমেটো"}
+    assert "টমেটো" in bn.reply("এই রোগের চিকিৎসা কী?", diagnosis=diag)
+    en = PlantDoctorChat(lang="en", api_key="")
+    assert "Early blight" in en.reply("What causes tomato early blight?")
+    assert "Potato" in en.reply("my potato leaves have spots")      # plant only -> list its diseases
+
+
+def test_chatbot_claude_path_and_fallback():
+    from types import SimpleNamespace as NS
+    from src.chatbot import PlantDoctorChat
+    bot = PlantDoctorChat(lang="en", api_key="")
+    sent = {}
+
+    class Ok:
+        def create(self, **kw):
+            sent.update(kw)
+            return NS(content=[NS(type="text", text="ok")])
+
+    bot.client = NS(messages=Ok())
+    history = [{"role": "assistant", "content": "hi"}, {"role": "user", "content": [{"type": "text", "text": "q"}]},
+               {"role": "assistant", "content": "a"}]
+    assert bot.reply("how to treat potato late blight", history) == "ok"
+    assert sent["messages"][0]["role"] == "user" and sent["messages"][-1]["content"].startswith("how")
+    assert "Late blight" in sent["system"]
+
+    class Fail:
+        def create(self, **kw):
+            raise RuntimeError("offline")
+
+    bot.client = NS(messages=Fail())
+    assert "Late blight" in bot.reply("how to treat potato late blight")
