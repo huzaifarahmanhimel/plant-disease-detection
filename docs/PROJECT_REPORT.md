@@ -68,6 +68,7 @@ The proposed system accepts a leaf photo and returns plant, condition, health st
 - **Explainability:** Grad-CAM heatmap and overlay.
 - **Rigorous evaluation:** duplicate-aware grouped split and full per-class and per-plant metrics.
 - **Actionable:** symptoms, causes, treatment and prevention from a JSON knowledge base.
+- **Conversational help:** a "Plant Doctor" chatbot answers follow-up questions in Bangla or English. It uses a large language model (Claude, via the Anthropic API) grounded in the knowledge base and the latest diagnosis, and falls back to an offline knowledge-base bot when no API key or internet is available.
 
 ### 5.1 Use case diagram
 
@@ -83,15 +84,17 @@ flowchart LR
         UC5([View symptoms, causes, treatment, prevention])
         UC6([View Grad-CAM explanation])
         UC7([Clear and retry])
+        UC12([Ask the Plant Doctor chatbot])
         UC8([Prepare dataset and split])
         UC9([Train model])
         UC10([Evaluate model])
         UC11([Update disease knowledge base])
     end
-    U --> UC1 & UC2 & UC3 & UC4 & UC5 & UC6 & UC7
+    U --> UC1 & UC2 & UC3 & UC4 & UC5 & UC6 & UC7 & UC12
     D --> UC8 & UC9 & UC10 & UC11
     UC3 -. includes .-> UC4
     UC3 -. includes .-> UC6
+    UC12 -. uses result of .-> UC3
 ```
 
 ## 6. Methodology
@@ -221,6 +224,7 @@ flowchart TB
         UI1[Upload image] 
         UI2[Camera input]
         UI3[Result panel + info tabs + Grad-CAM]
+        UI4[Plant Doctor chat panel]
     end
     subgraph Application["Application layer (src/predict.py)"]
         Q[Quality check<br/>OpenCV]
@@ -228,7 +232,9 @@ flowchart TB
         CLS[Classifier inference<br/>PyTorch]
         CONF[Confidence + OOD check]
         GC[Grad-CAM<br/>src/gradcam.py]
+        CB[Chatbot<br/>src/chatbot.py]
     end
+    LLM[[Claude API<br/>optional, external]]
     subgraph Data["Data layer"]
         M[(models/best_model.pt<br/>weights, classes, T,<br/>centroids, thresholds)]
         KB[(data/disease_information.json)]
@@ -246,6 +252,11 @@ flowchart TB
     KB --> UI3
     GC --> UI3
     CONF --> UI3
+    UI4 -- question --> CB
+    CONF -- latest diagnosis --> CB
+    KB -- matching entries --> CB
+    CB <-- grounded prompt / answer --> LLM
+    CB -- answer --> UI4
 ```
 
 ### 11.1 Data flow diagram: Level 0 (context)
@@ -254,6 +265,10 @@ flowchart TB
 flowchart LR
     U[User] -- leaf image --> S((0. Plant Disease<br/>Detection System))
     S -- plant, condition, confidence,<br/>advice, heatmap or rejection message --> U
+    U -- chat question --> S
+    S -- chat answer --> U
+    S -- question + diagnosis text --> L[Claude API]
+    L -- answer --> S
     A[Developer] -- dataset, disease information --> S
     S -- trained model, evaluation reports --> A
 ```
@@ -276,6 +291,10 @@ flowchart LR
     P5 -- information --> P7((7.0 Format result))
     P6 -- heatmap, overlay --> P7
     P7 -- result --> U
+    P4 -- latest diagnosis --> P8((8.0 Answer chat<br/>question))
+    U -- question --> P8
+    D2 -- matching entries --> P8
+    P8 -- answer --> U
 ```
 
 ### 11.3 ER diagram
@@ -361,11 +380,12 @@ sequenceDiagram
 | `src/evaluate.py` | Test-set metrics, classification report, confusion matrix, per-plant accuracy, calibration error, OOD AUROC |
 | `src/gradcam.py` | Grad-CAM with forward and gradient hooks; heatmap and overlay rendering with OpenCV |
 | `src/predict.py` | End-to-end inference pipeline and command-line interface |
+| `src/chatbot.py` | "Plant Doctor" chatbot: finds the plant/disease a question refers to (Bangla or English), detects what is asked (symptoms, causes, treatment, prevention), answers through Claude with the knowledge-base entry and latest diagnosis as context, or offline from the knowledge base |
 | `src/i18n.py` | All interface text in Bangla and English; Bangla numerals for confidence scores |
-| `app.py` | Gradio interface (Bangla by default, `--lang en` for English): upload and camera tabs, result fields, info tabs, Grad-CAM row, clear button, disclaimer |
+| `app.py` | Gradio interface (Bangla by default, `--lang en` for English): upload and camera tabs, result fields, info tabs, Grad-CAM row, Plant Doctor chat panel, clear button, disclaimer |
 | `data/disease_information.json` | 62 disease entries for 19 crops in Bangla and English, Bangla plant names, and a healthy template |
 
-Technology stack: Python 3.10+, PyTorch, Torchvision, OpenCV, Pillow, NumPy, Pandas, scikit-learn, Matplotlib, Gradio. Screenshots of the interface: **[insert]**.
+Technology stack: Python 3.10+, PyTorch, Torchvision, OpenCV, Pillow, NumPy, Pandas, scikit-learn, Matplotlib, Gradio, Anthropic SDK (chatbot). Screenshots of the interface: **[insert]**.
 
 ## 13. Testing
 
@@ -432,6 +452,7 @@ Insert: confusion matrix (`reports/confusion_matrix.png`), training curves, thre
 4. A single image cannot capture symptoms on stems, roots or fruit that experts use for diagnosis.
 5. Treatment information is general and must be adapted to local regulations and product availability.
 6. Some crops listed in the knowledge base (rice, wheat, cotton and others) require additional datasets before the model can recognise them.
+7. The chatbot's language-model answers can still be wrong or too general; it is instructed not to give doses and to refer farmers to the product label and the local agriculture officer. The offline bot only answers about diseases in the knowledge base and does not understand free-form questions beyond plant, disease and topic keywords.
 
 ## 17. Future Work
 
