@@ -157,7 +157,7 @@ def test_chatbot_claude_path_and_fallback():
             sent.update(kw)
             return NS(content=[NS(type="text", text="ok")])
 
-    bot.client = NS(messages=Ok())
+    bot.client, bot.provider = NS(messages=Ok()), "claude"
     history = [{"role": "assistant", "content": "hi"}, {"role": "user", "content": [{"type": "text", "text": "q"}]},
                {"role": "assistant", "content": "a"}]
     assert bot.reply("how to treat potato late blight", history) == "ok"
@@ -170,3 +170,30 @@ def test_chatbot_claude_path_and_fallback():
 
     bot.client = NS(messages=Fail())
     assert "Late blight" in bot.reply("how to treat potato late blight")
+
+
+def test_chatbot_grok_path_and_engine_choice(monkeypatch):
+    from types import SimpleNamespace as NS
+    from src.chatbot import PlantDoctorChat
+    sent = {}
+
+    class Completions:
+        def create(self, **kw):
+            sent.update(kw)
+            return NS(choices=[NS(message=NS(content="grok ok"))])
+
+    bot = PlantDoctorChat(lang="bn", api_key="")
+    bot.client, bot.provider = NS(chat=NS(completions=Completions())), "grok"
+    assert bot.reply("আলুর নাবি ধসা কীভাবে প্রতিরোধ করব?") == "grok ok"
+    assert sent["messages"][0]["role"] == "system" and "Late blight" in sent["messages"][0]["content"]
+    assert sent["messages"][-1]["role"] == "user"
+
+    for var in ("XAI_API_KEY", "GROK_API_KEY", "ANTHROPIC_API_KEY", "CHATBOT_PROVIDER"):
+        monkeypatch.delenv(var, raising=False)
+    assert PlantDoctorChat(lang="en").engine == "offline"
+    monkeypatch.setenv("XAI_API_KEY", "xai-test")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    bot = PlantDoctorChat(lang="en")
+    assert bot.engine == "grok" and bot.model.startswith("grok")
+    monkeypatch.setenv("CHATBOT_PROVIDER", "claude")
+    assert PlantDoctorChat(lang="en").engine == "claude"

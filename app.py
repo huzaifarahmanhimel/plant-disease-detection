@@ -143,7 +143,7 @@ def build_ui() -> gr.Blocks:
         diagnosis = gr.State(None)
         with gr.Group():
             gr.Markdown(t("chat_intro", LANG))
-            engine = "chat_engine_claude" if chatbot and chatbot.engine == "claude" else "chat_engine_offline"
+            engine = f"chat_engine_{chatbot.engine}" if chatbot else "chat_engine_offline"
             gr.Markdown(t(engine, LANG), elem_classes="engine-note")
             chat_box = gr.Chatbot(label=t("tab_chat", LANG), height=380)
             with gr.Row():

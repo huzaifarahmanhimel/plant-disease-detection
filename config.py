@@ -61,8 +61,12 @@ NORMALIZE_STD = [0.229, 0.224, 0.225]
 LANGUAGE = "bn"
 
 # ---------------------------------------------------------------- chatbot
-# "Ask the plant doctor" tab. Uses Claude when the ANTHROPIC_API_KEY environment
-# variable is set, otherwise an offline bot that answers from disease_information.json.
-CHATBOT_MODEL = "claude-haiku-5-5"   # override with the CHATBOT_MODEL environment variable
+# "Ask the plant doctor" tab. Picks its engine from environment variables:
+#   XAI_API_KEY (or GROK_API_KEY) -> Grok (xAI)      ANTHROPIC_API_KEY -> Claude
+#   neither                       -> offline bot that answers from disease_information.json
+# Set CHATBOT_PROVIDER=grok|claude|offline to force one; CHATBOT_MODEL overrides the model.
+GROK_MODEL = "grok-4.7"                       # see https://docs.x.ai/docs/models for current names
+GROK_BASE_URL = "https://api.x.ai/v1"         # any OpenAI-compatible endpoint works (CHATBOT_BASE_URL)
+CHATBOT_MODEL = "claude-haiku-5-5"            # used when the engine is Claude
 CHATBOT_MAX_TOKENS = 700
 CHATBOT_HISTORY_TURNS = 10           # past messages sent with each question

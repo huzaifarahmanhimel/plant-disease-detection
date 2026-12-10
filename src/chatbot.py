@@ -1,8 +1,10 @@
 """Plant doctor chatbot (the "Ask the plant doctor" tab).
 
-Two engines, picked automatically:
-  * Claude (Anthropic API) when ANTHROPIC_API_KEY is set: free-form answers in
-    Bangla or English, grounded in the disease database and the latest diagnosis.
+Engines, picked automatically (first one whose key is set):
+  * Grok (xAI API) when XAI_API_KEY (or GROK_API_KEY) is set.
+  * Claude (Anthropic API) when ANTHROPIC_API_KEY is set.
+    Both give free-form answers in Bangla or English, grounded in the disease
+    database and the latest diagnosis.
   * Offline knowledge-base bot otherwise (or if the API call fails): finds the
     plant/disease the user means in data/disease_information.json and answers the
     part they asked about (symptoms, causes, treatment, prevention).
@@ -67,24 +69,49 @@ def _text_of(content) -> str:
 
 class PlantDoctorChat:
     def __init__(self, lang: str | None = None, db: DiseaseDatabase | None = None,
-                 api_key: str | None = None, model: str | None = None):
+                 api_key: str | None = None, model: str | None = None, provider: str | None = None):
+        """provider: "grok", "claude" or "offline". Leave it out to pick from the environment.
+        api_key="" forces offline mode (used by the tests)."""
         self.lang = lang or config.LANGUAGE
         self.db = db or DiseaseDatabase()
-        self.model = model or os.environ.get("CHATBOT_MODEL", config.CHATBOT_MODEL)
-        api_key = api_key if api_key is not None else os.environ.get("ANTHROPIC_API_KEY", "")
         self.client = None
-        if api_key:
-            try:
+        self.provider = "offline"
+        if api_key is None:
+            provider, api_key = self._from_environment(provider)
+        if api_key and provider in ("grok", "claude"):
+            self._connect(provider, api_key)
+        default_model = config.GROK_MODEL if self.provider == "grok" else config.CHATBOT_MODEL
+        self.model = model or os.environ.get("CHATBOT_MODEL") or default_model
+        self._entries = self._unique_entries()
+
+    @staticmethod
+    def _from_environment(provider: str | None) -> tuple[str, str]:
+        grok_key = os.environ.get("XAI_API_KEY") or os.environ.get("GROK_API_KEY", "")
+        claude_key = os.environ.get("ANTHROPIC_API_KEY", "")
+        wanted = provider or os.environ.get("CHATBOT_PROVIDER", "").lower() or None
+        if wanted == "grok" or (wanted is None and grok_key):
+            return "grok", grok_key
+        if wanted == "claude" or (wanted is None and claude_key):
+            return "claude", claude_key
+        return "offline", ""
+
+    def _connect(self, provider: str, api_key: str) -> None:
+        try:
+            if provider == "grok":   # xAI's API is OpenAI-compatible
+                from openai import OpenAI
+                self.client = OpenAI(api_key=api_key,
+                                     base_url=os.environ.get("CHATBOT_BASE_URL", config.GROK_BASE_URL))
+            else:
                 import anthropic
                 self.client = anthropic.Anthropic(api_key=api_key)
-            except ImportError:
-                print("WARNING: `anthropic` package not installed; chatbot runs in offline mode.")
-        self._entries = self._unique_entries()
+            self.provider = provider
+        except ImportError as e:
+            print(f"WARNING: {e.name} package not installed; chatbot runs in offline mode.")
 
     # ------------------------------------------------------------ public
     @property
     def engine(self) -> str:
-        return "claude" if self.client else "offline"
+        return self.provider if self.client else "offline"
 
     def reply(self, message: str, history: list[dict] | None = None, diagnosis: dict | None = None) -> str:
         message = (message or "").strip()
@@ -92,7 +119,7 @@ class PlantDoctorChat:
             return t("chat_empty", self.lang)
         if self.client:
             try:
-                return self._reply_claude(message, history or [], diagnosis)
+                return self._reply_llm(message, history or [], diagnosis)
             except Exception as e:  # network, quota, bad key: answer offline instead
                 print(f"WARNING: chatbot API call failed ({type(e).__name__}: {e}); using offline answer.")
                 return self._reply_offline(message, diagnosis) + "\n\n_" + t("chat_api_failed", self.lang) + "_"
@@ -183,7 +210,7 @@ class PlantDoctorChat:
                 f"Healthy: {d.get('is_healthy')} | Confidence: {d.get('confidence', 0):.1%} | Status: {d.get('status')}")
 
     # ------------------------------------------------------------ engines
-    def _reply_claude(self, message: str, history: list[dict], diagnosis: dict | None) -> str:
+    def _reply_llm(self, message: str, history: list[dict], diagnosis: dict | None) -> str:
         entries = []
         diag_entry = self._diagnosis_entry(diagnosis)
         if diag_entry:
@@ -200,6 +227,11 @@ class PlantDoctorChat:
         while msgs and msgs[0]["role"] != "user":   # API needs the first message to be the user's
             msgs.pop(0)
         msgs.append({"role": "user", "content": message})
+        if self.provider == "grok":
+            resp = self.client.chat.completions.create(
+                model=self.model, max_tokens=config.CHATBOT_MAX_TOKENS,
+                messages=[{"role": "system", "content": system}, *msgs])
+            return (resp.choices[0].message.content or "").strip()
         resp = self.client.messages.create(model=self.model, max_tokens=config.CHATBOT_MAX_TOKENS,
                                            system=system, messages=msgs)
         return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()

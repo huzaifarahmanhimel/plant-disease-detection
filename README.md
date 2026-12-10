@@ -44,7 +44,7 @@ Disease information database (data/disease_information.json)
 Result + treatment & prevention + Grad-CAM (original | heatmap | overlay)
  ↓
 💬 Plant Doctor chatbot (follow-up questions about the result, in Bangla or English)
-    ├─ Claude API (when ANTHROPIC_API_KEY is set), grounded in the knowledge base
+    ├─ Grok API (XAI_API_KEY) or Claude API (ANTHROPIC_API_KEY), grounded in the knowledge base
     └─ offline bot that answers straight from the knowledge base
 ```
 
@@ -63,7 +63,7 @@ Full diagrams (use case, data flow, system architecture, ER, model workflow) are
 | Unknown images | Feature-centroid distance + energy score + quality checks | Thresholds fitted automatically on validation data (99th percentile). |
 | Explainability | Grad-CAM on the last convolutional block | Shows which leaf region influenced the prediction. |
 | Knowledge base | JSON, separate from the model | Edit or add disease information without retraining. |
-| Chatbot | Claude (Anthropic API) with the knowledge-base entry and latest diagnosis as context; offline keyword bot as fallback | Farmers can ask follow-ups ("how do I treat it?") in their own words. Works with no key and no internet, and never invents doses: it points to the product label and the local agriculture officer. |
+| Chatbot | Grok (xAI API, default) or Claude (Anthropic API) with the knowledge-base entry and latest diagnosis as context; offline keyword bot as fallback | Farmers can ask follow-ups ("how do I treat it?") in their own words. Works with no key and no internet, and never invents doses: it points to the product label and the local agriculture officer. |
 
 ---
 
@@ -92,7 +92,7 @@ plant-disease-detection/
 │   ├── evaluate.py             accuracy, precision, recall, F1, confusion matrix, per-plant results
 │   ├── predict.py              full prediction pipeline + CLI
 │   ├── gradcam.py              Grad-CAM implementation
-│   ├── chatbot.py              "Ask the plant doctor" chatbot (Claude API + offline fallback)
+│   ├── chatbot.py              "Ask the plant doctor" chatbot (Grok or Claude API + offline fallback)
 │   ├── i18n.py                 interface text in Bangla and English
 │   └── utils.py                device, seeding, class-name parsing, disease database
 ├── tests/test_pipeline.py      automated tests (pytest)
@@ -236,7 +236,7 @@ The repo is ready to run as a **Docker Space** (the metadata block at the top of
    `https://github.com/huzaifarahmanhimel/plant-disease-detection/releases/latest/download/best_model.pt`
    (change `MODEL_URL` in `config.py`, or set the `MODEL_URL` environment variable, to use another link).
 2. **Create the Space:** huggingface.co → New Space → SDK **Docker** → Blank → Public or Private.
-3. **Add the chatbot key (optional):** Space → Settings → *Variables and secrets* → New secret `ANTHROPIC_API_KEY`. Without it the chatbot runs in offline mode. Optionally add a variable `CHATBOT_MODEL` to change the Claude model.
+3. **Add the chatbot key (optional):** Space → Settings → *Variables and secrets* → New secret `XAI_API_KEY` (your Grok key from console.x.ai). Without it the chatbot runs in offline mode. Optional variables: `CHATBOT_MODEL` to pick another Grok model, or `ANTHROPIC_API_KEY` plus `CHATBOT_PROVIDER=claude` to use Claude instead.
 4. **Upload the code**, either:
    - **Automatic (recommended):** in GitHub → Settings → Secrets and variables → Actions, add secret `HF_TOKEN` (a Hugging Face token with *write* access) and variable `HF_SPACE` (e.g. `yourname/plant-doctor`). Every push to `main` now updates the Space (`.github/workflows/sync-to-huggingface.yml`); run it once from the *Actions* tab.
    - **Manual:** `git push https://huggingface.co/spaces/yourname/plant-doctor main` from a clone of this repo.
@@ -244,12 +244,12 @@ The repo is ready to run as a **Docker Space** (the metadata block at the top of
 
 ### 8.2 Other options
 
-- **Local / university demo:** `python app.py` (add `ANTHROPIC_API_KEY=...` in front to use Claude for the chatbot).
-- **Render / any Docker host:** `docker build -t plant-disease . && docker run -p 7860:7860 -e ANTHROPIC_API_KEY=... plant-disease`. PyTorch needs more memory than Render's free 512 MB plan, so use a paid instance there.
+- **Local / university demo:** `python app.py` (add `XAI_API_KEY=...` in front to use Grok for the chatbot).
+- **Render / any Docker host:** `docker build -t plant-disease . && docker run -p 7860:7860 -e XAI_API_KEY=... plant-disease`. PyTorch needs more memory than Render's free 512 MB plan, so use a paid instance there.
 
 ### 8.3 Chatbot cost and privacy
 
-With `ANTHROPIC_API_KEY` set, each chat message is one Claude API call (the default `claude-haiku-5-5` is the cheapest model) billed to your Anthropic account. Only the question, the recent chat and the text diagnosis are sent, never the photo. Keep the key in the Space secret, never in the code.
+With `XAI_API_KEY` set, each chat message is one Grok API call (default model `grok-4.7`, change it with `CHATBOT_MODEL` or `GROK_MODEL` in `config.py`) billed to your xAI account. With `ANTHROPIC_API_KEY` and `CHATBOT_PROVIDER=claude` it uses Claude instead. Only the question, the recent chat and the text diagnosis are sent, never the photo. Keep the key in the Space secret, never in the code.
 
 ---
 

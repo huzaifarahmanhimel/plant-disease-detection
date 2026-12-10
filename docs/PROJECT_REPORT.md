@@ -68,7 +68,7 @@ The proposed system accepts a leaf photo and returns plant, condition, health st
 - **Explainability:** Grad-CAM heatmap and overlay.
 - **Rigorous evaluation:** duplicate-aware grouped split and full per-class and per-plant metrics.
 - **Actionable:** symptoms, causes, treatment and prevention from a JSON knowledge base.
-- **Conversational help:** a "Plant Doctor" chatbot answers follow-up questions in Bangla or English. It uses a large language model (Claude, via the Anthropic API) grounded in the knowledge base and the latest diagnosis, and falls back to an offline knowledge-base bot when no API key or internet is available.
+- **Conversational help:** a "Plant Doctor" chatbot answers follow-up questions in Bangla or English. It uses a large language model (Grok via the xAI API by default, or Claude via the Anthropic API) grounded in the knowledge base and the latest diagnosis, and falls back to an offline knowledge-base bot when no API key or internet is available.
 
 ### 5.1 Use case diagram
 
@@ -234,7 +234,7 @@ flowchart TB
         GC[Grad-CAM<br/>src/gradcam.py]
         CB[Chatbot<br/>src/chatbot.py]
     end
-    LLM[[Claude API<br/>optional, external]]
+    LLM[[Grok / Claude API<br/>optional, external]]
     subgraph Data["Data layer"]
         M[(models/best_model.pt<br/>weights, classes, T,<br/>centroids, thresholds)]
         KB[(data/disease_information.json)]
@@ -267,7 +267,7 @@ flowchart LR
     S -- plant, condition, confidence,<br/>advice, heatmap or rejection message --> U
     U -- chat question --> S
     S -- chat answer --> U
-    S -- question + diagnosis text --> L[Claude API]
+    S -- question + diagnosis text --> L[Grok / Claude API]
     L -- answer --> S
     A[Developer] -- dataset, disease information --> S
     S -- trained model, evaluation reports --> A
@@ -380,12 +380,12 @@ sequenceDiagram
 | `src/evaluate.py` | Test-set metrics, classification report, confusion matrix, per-plant accuracy, calibration error, OOD AUROC |
 | `src/gradcam.py` | Grad-CAM with forward and gradient hooks; heatmap and overlay rendering with OpenCV |
 | `src/predict.py` | End-to-end inference pipeline and command-line interface |
-| `src/chatbot.py` | "Plant Doctor" chatbot: finds the plant/disease a question refers to (Bangla or English), detects what is asked (symptoms, causes, treatment, prevention), answers through Claude with the knowledge-base entry and latest diagnosis as context, or offline from the knowledge base |
+| `src/chatbot.py` | "Plant Doctor" chatbot: finds the plant/disease a question refers to (Bangla or English), detects what is asked (symptoms, causes, treatment, prevention), answers through Grok or Claude with the knowledge-base entry and latest diagnosis as context, or offline from the knowledge base |
 | `src/i18n.py` | All interface text in Bangla and English; Bangla numerals for confidence scores |
 | `app.py` | Gradio interface (Bangla by default, `--lang en` for English): upload and camera tabs, result fields, info tabs, Grad-CAM row, Plant Doctor chat panel, clear button, disclaimer |
 | `data/disease_information.json` | 62 disease entries for 19 crops in Bangla and English, Bangla plant names, and a healthy template |
 
-Technology stack: Python 3.10+, PyTorch, Torchvision, OpenCV, Pillow, NumPy, Pandas, scikit-learn, Matplotlib, Gradio, Anthropic SDK (chatbot). Screenshots of the interface: **[insert]**.
+Technology stack: Python 3.10+, PyTorch, Torchvision, OpenCV, Pillow, NumPy, Pandas, scikit-learn, Matplotlib, Gradio, OpenAI SDK for the xAI Grok API and Anthropic SDK (chatbot). Screenshots of the interface: **[insert]**.
 
 ## 13. Testing
 
